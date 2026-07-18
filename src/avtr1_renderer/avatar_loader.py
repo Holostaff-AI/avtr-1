@@ -338,7 +338,33 @@ class AvatarLoader:
             img = cv2.resize(img, (new_w, new_h))
         h, w = img.shape[:2]
         if h != self.out_h or w != self.out_w:
-            img = cv2.resize(img, (self.out_w, self.out_h))
+            # Fit into the output canvas PRESERVING aspect ratio. A naive
+            # resize to (out_w, out_h) stretches any non-16:9 portrait, and
+            # the appearance/motion extractors then bake the squashed
+            # geometry into the avatar identity — faces render visibly
+            # warped (wide/flattened) for e.g. 3:4 portrait inputs.
+            scale = min(self.out_w / w, self.out_h / h)
+            fit_w = max(2, int(round(w * scale)))
+            fit_h = max(2, int(round(h * scale)))
+            img = cv2.resize(img, (fit_w, fit_h))
+            pad_t = (self.out_h - fit_h) // 2
+            pad_b = self.out_h - fit_h - pad_t
+            pad_l = (self.out_w - fit_w) // 2
+            pad_r = self.out_w - fit_w - pad_l
+            if img.shape[2] == 4:
+                # Transparent padding — MODNet matting composites the head
+                # over the chosen background, so the bars never show.
+                img = cv2.copyMakeBorder(
+                    img, pad_t, pad_b, pad_l, pad_r,
+                    cv2.BORDER_CONSTANT, value=(0, 0, 0, 0),
+                )
+            else:
+                # Opaque source: extend the edge pixels. On the flat/blurred
+                # backgrounds portraits typically have, this reads as a
+                # natural continuation rather than letterbox bars.
+                img = cv2.copyMakeBorder(
+                    img, pad_t, pad_b, pad_l, pad_r, cv2.BORDER_REPLICATE,
+                )
             h, w = self.out_h, self.out_w
 
         # Auto-detect matting regime from channels:
